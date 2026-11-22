@@ -319,6 +319,159 @@ function rollCheck(S, attr, need, rng) {
 }
 
 /* ---------- 开局 ---------- */
+const START_CAREERS = {
+  graduate: { label: '初入社会' },
+  manager: { label: '部门经理', track: '职场', rank: '经理', age: 30, tenure: 3, savings: 12, rep: 10, ideal: '把部门带成公司最能打的一支队伍', scene: '部门业绩下滑，要和团队定下改进方案' },
+  vp: { label: '副总经理', track: '职场', rank: '副总', age: 36, tenure: 4, savings: 34, rep: 20, car: true, house: true, ideal: '把自己分管的业务做成公司的支柱', scene: '董事会临时提前经营会，要求交一份业务方案' },
+  gm: { label: '总经理', track: '职场', rank: '总经理', age: 42, tenure: 5, savings: 46, rep: 30, car: true, house: true, ideal: '带着公司渡过一次转型，让它站稳脚跟', scene: '董事会要在预算收紧时拍板下一年的方向' },
+  clerk: { label: '公务员 · 科员', track: '从政', rank: '科员', age: 25, tenure: 2, savings: 5, rep: 4, ideal: '把手上的基层事务一件件办扎实', scene: '窗口有一件来回跑了几趟还没办妥的事' },
+  section: { label: '公务员 · 正科', track: '从政', rank: '正科', age: 34, tenure: 4, savings: 28, rep: 14, ideal: '把科里的一个难办项目推到真正落地', scene: '分管领导要求拿出进度，几个部门对方案还有分歧' },
+  division: { label: '公务员 · 正处', track: '从政', rank: '正处', age: 43, tenure: 6, savings: 45, rep: 24, house: true, ideal: '把分管的民生项目办出看得见的成效', scene: '几个单位的项目进度对不上，下午要拿出协调方案' }
+};
+const START_FAMILIES = ['未婚', '已婚无孩', '已婚一孩', '已婚二孩'];
+
+function prepareOpening(o) {
+  const career = Object.prototype.hasOwnProperty.call(START_CAREERS, o.career) ? START_CAREERS[o.career] : START_CAREERS.graduate;
+  const S = newState({ ...o, track: career.track || o.track, ideal: o.ideal || career.ideal });
+  const errors = [];
+  if (career.track === '从政' && originBlocked(S, '公务员')) errors.push('这个家庭出身在当前口径下无法选择公务员。');
+  const family = START_FAMILIES.includes(o.family) ? o.family : START_FAMILIES[0];
+  const graduateAge = S.player.age;
+  if (career.track) {
+    const p = S.player;
+    p.age = Math.max(p.age, career.age);
+    const years = p.age - graduateAge;
+    p.资历天 = years * 365;
+    p.信誉 = clamp(p.信誉 + career.rep, 0, 100);
+    for (const attr of ['专业', '表达', '谋划']) {
+      p.attrs[attr] = p.attrF[attr] = clamp(p.attrs[attr] + Math.round(years * (attr === '专业' ? 1.8 : 1)), 5, 75);
+    }
+    S.job.lv = RANKS[career.track].indexOf(career.rank);
+    S.job.title = jobTitle(S);
+    S.job.employer = career.track === '从政' ? '澄川政务局' : '明川实业';
+    S.job.strain = career.track === '职场' ? 2 : 1;
+    S.job.sinceDay = -Math.min(years, career.tenure) * 365;
+    p.job = jobLabel(S);
+    S.ledger.salary = Math.round(S.ledger.base * payMul(S, S.job.lv) / 100) * 100;
+    S.ledger.base = Math.round(S.ledger.salary / payMul(S, S.job.lv));
+    p.money += S.ledger.salary * career.savings;
+    S.flags.firstPay = true;
+  }
+  if (family !== '未婚') setupOpeningFamily(S, o, family, errors);
+  S.player.age0 = S.player.age;
+
+  const housing = setupOpeningHome(S, o, career, graduateAge, errors);
+  const reserve = householdCosts(S).total;
+  const car = itemOf('car');
+  if (!hasItem(S, 'car') && (o.car === 'yes' || (o.car !== 'no' && career.car && S.player.money - car.price >= reserve))) {
+    if (S.player.money - car.price >= reserve) {
+      cashAdd(S, -car.price);
+      addOwnedItem(S, car, '开局前购置');
+    } else errors.push('购买自有车后，活期余额不足以支付一个月的固定开支。');
+  }
+  const freeCash = Math.max(0, S.player.money - reserve);
+  let fixed = 0, fund = 0;
+  if (o.allocation === 'custom') {
+    fixed = openingAmount(o.fixed);
+    fund = openingAmount(o.fund);
+    if (fixed === null || fund === null) errors.push('定期和基金金额须填 0 或至少 100 元的整数。');
+    else if (fixed + fund > freeCash) errors.push(`定期和基金合计最多可放入 ${freeCash} 元，需留下一个月的固定开支。`);
+  } else if (o.allocation !== 'cash' && career.track && freeCash >= 1000) {
+    fixed = Math.floor(freeCash * 0.2 / 1000) * 1000;
+    if (career.car) fund = Math.floor(freeCash * 0.1 / 1000) * 1000;
+  }
+  if (fixed !== null && fund !== null && fixed + fund > 0 && fixed + fund <= freeCash) {
+    if (fixed) addFixedDeposit(S, fixed, 12);
+    if (fund) Object.assign(bankOf(S).fund, { units: fund, cost: fund, mark: fund });
+    cashAdd(S, -fixed - fund);
+  }
+  const configured = !!career.track || family !== '未婚' || housing.changed || o.car === 'yes' || fixed > 0 || fund > 0;
+  if (configured) S.flags.openingBills = true;
+  return { state: S, career, housing, errors, freeCash, configured };
+}
+
+function openingAmount(value) {
+  const n = Number(value || 0);
+  return Number.isSafeInteger(n) && (n === 0 || n >= 100) ? n : null;
+}
+
+function setupOpeningFamily(S, o, family, errors) {
+  const count = START_FAMILIES.indexOf(family) - 1;
+  const rng = mkRng((o.rngSeed || 1) * 13 + 19);
+  const kids = Array.from({ length: count }, (_, i) => {
+    const k = (o.kids || [])[i] || {};
+    const age = k.age === '' || k.age == null ? [6, 2][i] : Number(k.age);
+    if (!Number.isInteger(age) || age < 0 || age > 17) errors.push(`第 ${i + 1} 个孩子的年龄须为 0 至 17 岁。`);
+    return { name: k.name, age: clamp(Math.round(num(age)), 0, 17), gender: k.gender === '男' || k.gender === '女' ? k.gender : (rng() < 0.5 ? '男' : '女') };
+  });
+  const oldest = Math.max(0, ...kids.map(k => k.age));
+  S.player.age = Math.max(S.player.age, count ? 23 + oldest : 24);
+  const used = new Set([S.player.name, ...S.npcs.map(n => n.name)]);
+  function chooseName(raw, auto) {
+    const name = String(raw || '').replace(/[（(][^）)]*[）)]/g, '').trim().slice(0, 12);
+    const taken = value => used.has(value) || used.has(whoIs(S, value));
+    if (name && taken(name)) errors.push(`「${name}」已经有人使用，请换一个名字。`);
+    let chosen = name;
+    if (!chosen || taken(chosen)) {
+      do { chosen = auto(); } while (taken(chosen));
+    }
+    used.add(chosen);
+    return chosen;
+  }
+  const female = S.player.gender !== '女';
+  const spouseName = chooseName(o.spouseName, () => genName(rng, female));
+  const jobs = ['会计', '店员', '行政文员', '社区工作人员', '设计师'];
+  addNpcs(S, [{ name: spouseName, age: S.player.age + rnd(rng, 0, 2), gender: female ? '女' : '男',
+    job: String(o.spouseJob || '').trim() || pick(rng, jobs), tie: '爱人', rel: 76, close: true,
+    care: count ? '一家人的起居和孩子的安排' : '两个人能留出时间商量家里的事' }], 1);
+  const P = startRomance(S, spouseName, '结婚');
+  const married = { y: S.date.y - Math.max(1, count ? oldest + 1 : 1), m: 5, d: 18 };
+  P.since = P.marriedAt = `${married.y}年${shortDate(married)}`;
+  P.sinceDay = daysBetween(S.date, married);
+  S.family.kids = kids.map(k => {
+    const born = { y: S.date.y - k.age, m: rnd(rng, 1, 6), d: rnd(rng, 1, 28) };
+    const name = chooseName(k.name, () => S.player.name.slice(0, 1) + pick(rng, KID_MING));
+    return { name, gender: k.gender, age: k.age, bornY: born.y, born: shortDate(born), unborn: false };
+  });
+  S.ledger.living = Math.round(S.ledger.living * 1.45 / 100) * 100;
+}
+
+function setupOpeningHome(S, o, career, graduateAge, errors) {
+  if (S.home.kind === '买') return { mode: 'inherited', changed: false };
+  const selected = ['rent', 'mortgage', 'owned'].includes(o.housing) ? o.housing : 'auto';
+  const price = housePrice(S);
+  const down = Math.round(price * 0.32);
+  const principal = price - down;
+  const months = 360;
+  const paid = Math.min(120, Math.max(0, (S.player.age - graduateAge - 6) * 12));
+  const left = principal - Math.ceil(principal * paid / months);
+  const monthly = Math.round(principal * 0.0052);
+  const expenses = S.ledger.living + S.ledger.remit + kidCost(S);
+  const canMortgage = S.player.money >= price - left + expenses + monthly;
+  const canOwn = S.player.money >= price + expenses;
+  const mode = selected === 'auto' ? (career.house && canMortgage ? 'mortgage' : 'rent') : selected;
+  if ((mode === 'mortgage' && !canMortgage) || (mode === 'owned' && !canOwn)) {
+    const required = mode === 'mortgage' ? price - left + expenses + monthly : price + expenses;
+    errors.push(`这套住房还差 ${required - S.player.money} 元，含一个月的固定开支。`);
+    return { mode, changed: true };
+  }
+  if (mode !== 'rent') {
+    const loan = mode === 'mortgage' ? { left, monthly, months, paid, plan: 'term360' } : { left: 0, monthly: 0, months: 0, paid: 0, done: true };
+    S.home = { kind: '买', since: paid && mode === 'mortgage' ? `${S.date.y - Math.floor(paid / 12)}年购置` : '开局前购置', place: '', tier: '整租两居', price, loan };
+    S.ledger.rent = 0;
+    S.ledger.loan = loan.monthly;
+    cashAdd(S, -(price - loan.left));
+    return { mode, changed: true };
+  }
+  const tier = Object.prototype.hasOwnProperty.call(HOUSING, o.rentTier) ? o.rentTier : S.family.kids.length ? '整租两居' : partnerOf(S) ? '整租一居' : S.home.tier;
+  const changed = tier !== S.home.tier;
+  if (changed) {
+    S.home.tier = tier;
+    S.ledger.rent = rentFor(S, tier);
+  }
+  return { mode, changed };
+}
+
 function newState(o) {
   const city = CITIES[o.city] || CITIES['新一线'];
   const org = ORIGINS[o.origin] || ORIGINS['普通家庭'];
@@ -389,11 +542,15 @@ function applyOrigin(S, rng) {
     S.ledger.rent = 0;
   }
   for (const id of (O.items || [])) {
-    const it = itemOf(id); if (!it) continue;
-    S.bagId = num(S.bagId) + 1;
-    S.bag.push({ uid: S.bagId, id, name: it.name, cat: it.cat, keep: !!it.keep, gift: !!it.gift, tags: it.tags.slice(), price: it.price, day: 0, date: '家里给的', uses: 1 });
+    const it = itemOf(id);
+    if (it) addOwnedItem(S, it, '家里给的');
   }
   originNpc(S, rng);
+}
+
+function addOwnedItem(S, it, source) {
+  S.bagId = num(S.bagId) + 1;
+  S.bag.push({ uid: S.bagId, id: it.id, name: it.name, cat: it.cat, keep: !!it.keep, gift: !!it.gift, tags: it.tags.slice(), price: it.price, day: S.stats.days, date: source, uses: 1 });
 }
 
 // 老存档补齐：开局那会儿没记单位名
@@ -532,6 +689,28 @@ function acct(S, item, amt, note, moneyBefore) {
 }
 
 /* ---------- 月度收支（挂在日历上） ---------- */
+function householdCosts(S) {
+  const { rent, living, remit } = S.ledger;
+  const loan = homePayment(S), kid = kidCost(S);
+  return { rent, loan, living, kid, remit, total: rent + loan + living + kid + remit };
+}
+
+function settleHousehold(S) {
+  delete S.flags.openingBills;
+  const { rent, loan, living, kid, remit, total } = householdCosts(S);
+  if (loan) homeTick(S);
+  const before = S.player.money;
+  if (S.flags.rentAdj) { acctNote(S, '房租调整', `${S.flags.rentAdj.from}→${S.flags.rentAdj.to}，按行情`); S.flags.rentAdj = null; }
+  cashAdd(S, -total);
+  if (rent) acct(S, '房租', -rent, '', before);
+  if (loan) acct(S, '房贷月供', -loan, '', before);
+  acct(S, '吃穿用度', -living, '', before);
+  if (kid) acct(S, '养孩子', -kid, '', before);
+  if (remit) acct(S, '寄回家', -remit, '', before);
+  S.flags.monthNet -= total;
+  return { t: '钱', s: `${rent ? `房租${rent}、` : ''}${loan ? `月供${loan}、` : ''}生活${living}${kid ? `、孩子${kid}` : ''}${remit ? `、寄回家${remit}` : ''}，一共去了${total}` };
+}
+
 function moneyTick(S, rng) {
   const L = S.ledger, p = S.player, d = S.date, ev = [];
   let stop = null;
@@ -546,20 +725,7 @@ function moneyTick(S, rng) {
     }
   }
   if (d.d === L.rentDay) {
-    const kid = kidCost(S);
-    const loan = homePayment(S);
-    if (loan) homeTick(S);
-    const out = L.rent + loan + L.living + L.remit + kid;
-    const m0 = p.money;
-    if (S.flags.rentAdj) { acctNote(S, '房租调整', `${S.flags.rentAdj.from}→${S.flags.rentAdj.to}，按行情`); S.flags.rentAdj = null; }
-    cashAdd(S, -(out));
-    if (L.rent) acct(S, '房租', -L.rent, '', m0);
-    if (loan) acct(S, '房贷月供', -loan, '', m0);
-    acct(S, '吃穿用度', -L.living, '', m0);
-    if (kid) acct(S, '养孩子', -kid, '', m0);
-    if (L.remit) acct(S, '寄回家', -L.remit, '', m0);
-    S.flags.monthNet -= out;
-    ev.push({ t: '钱', s: `${L.rent ? `房租${L.rent}、` : ''}${loan ? `月供${loan}、` : ''}生活${L.living}${kid ? `、孩子${kid}` : ''}${L.remit ? `、寄回家${L.remit}` : ''}，一共去了${out}` });
+    ev.push(settleHousehold(S));
     if (!S.flags.firstRent) { S.flags.firstRent = true; stop = { kind: '钱', detail: '第一次自己交这些钱' }; }
     const lt = loanTick(S);
     ev.push(...lt.ev);
@@ -734,6 +900,14 @@ function advance(S, opt) {
     stop = S.stopQueue.shift();
     S.stats.stops[stop.kind] = (S.stats.stops[stop.kind] || 0) + 1;
     return { from, to: S.date, days: 0, events, stop };
+  }
+
+  // 7 月 1 日建档，正常推进先跳到 2 日。第一次过日子时把期初账记回 1 日。
+  if (maxDays > 0 && S.flags.openingBills) {
+    if (S.stats.days === 0 && daysBetween(S.startDate, S.date) === 0) {
+      S.flags.firstRent = true;
+      events.push(settleHousehold(S));
+    } else delete S.flags.openingBills;
   }
 
   while (days < maxDays) {
@@ -2932,7 +3106,8 @@ const HOUSING = {
   '城中村单间': { x: 0.55, en: -3, commute: 2, desc: '便宜，楼道里堆着电动车，隔音差，偶尔出点事', far: '离上班远' },
   '合租次卧':   { x: 1,    en: 0,  commute: 0, desc: '跟不认识的人合租，厨房厕所共用', far: '通勤一般' },
   '单身公寓':   { x: 1.7,  en: 2,  commute: -1, desc: '一个人一间，安静，可以带人回来', far: '离上班的地方近' },
-  '整租一居':   { x: 2.4,  en: 4,  commute: -1, desc: '一室一厅，体面，伴侣能一起住', far: '离上班的地方近' }
+  '整租一居':   { x: 2.4,  en: 4,  commute: -1, desc: '一室一厅，体面，伴侣能一起住', far: '离上班的地方近' },
+  '整租两居':   { x: 3.3,  en: 4,  commute: 0, desc: '两室一厅，和家人住能各有一点空间', far: '通勤一般' }
 };
 function homeTier(S) { const t = S.home && S.home.tier; return HOUSING[t] ? t : '合租次卧'; }
 function rentFor(S, tier) {
@@ -3638,15 +3813,20 @@ function prepay(S, id, amount) {
   return { ok: true, fee, charges, left: ln.left, note: `提前还了${ln.kind}${amount}${fee ? `，违约金${fee}` : ''}${charges ? `，补欠息及罚息${charges}` : ''}，${ln.left || ln.owe ? `本金还欠${ln.left}，逾期未补${ln.owe}，每月${ln.monthly}` : '还清了'}` };
 }
 // 定期
+function addFixedDeposit(S, amount, term) {
+  const B = bankOf(S);
+  const duration = Math.round(term * 30.4);
+  const due = addDays(S.date, duration);
+  const fixed = { id: ++B.id, amount, term, rate: DEPO[term], day: S.stats.days, dueDay: S.stats.days + duration, due: shortDate(due) + `（${due.y}年）` };
+  B.fixed.push(fixed);
+  return due;
+}
 function deposit(S, amount, term) {
   amount = Math.round(num(amount));
   term = DEPO[num(term)] ? num(term) : 12;
   if (amount < 100) return { ok: false, why: '最少存一百' };
   if (!fundAction(S, amount, '行动支出')) return { ok: false, why: `账上只有${S.player.money}` };
-  const B = bankOf(S);
-  B.id++;
-  const due = addDays(S.date, Math.round(term * 30.4));
-  B.fixed.push({ id: B.id, amount, term, rate: DEPO[term], day: S.stats.days, dueDay: S.stats.days + Math.round(term * 30.4), due: shortDate(due) + `（${due.y}年）` });
+  const due = addFixedDeposit(S, amount, term);
   cashAdd(S, -(amount));
   acct(S, `存定期${term === 36 ? '三年' : term === 12 ? '一年' : '三个月'}`, -amount);
   return { ok: true, note: `存了${amount}定期，${term}个月，年利率${(DEPO[term] * 100).toFixed(1)}%，${shortDate(due)}到期` };
@@ -4189,7 +4369,7 @@ const API = {
   SAVE_VERSION, FIAT_AMOUNT, fundAction, finiteNumber, finiteState, cashAdd, personAge, EDUS, SCHOOLS, MAJORS, PERSONAS, LOOKS, bgEffect, bgLine, ORIGINS, CITIES, FREEDOM, TRACKS, SLOTS, ACTS, ATTRS, SLEEP_EN, DEF_SCHEDULE, PACES, setPace, fixPace, acct, acctKey, compareAcctMonths, EVT_TAGS,
   npcMem, markIntimate, lovers, whoIs, fixWho, guessGender, num, clamp, r2, mkRng, d20, rollMod, rnd, pick, fateInfo, applyFate, fdm,
   dOf, fromDate, addDays, wdOf, isRest, dateStr, shortDate, daysBetween, festivalOf,
-  newState, todayPlan, dayTick, moneyTick, peerTick, npcTick, advance, settleFocus, applyConvo,
+  START_CAREERS, START_FAMILIES, prepareOpening, newState, todayPlan, dayTick, householdCosts, moneyTick, peerTick, npcTick, advance, settleFocus, applyConvo,
   rollCheck, attrVal, applyTurn, addNpcs, growAttr, fixJob,
   addMoment, likeMoment, commentMoment, unreadMoments, momentRel, addLiker,
   simRatio, stuckLevel, pickNudge, capMoney, bandNeed, NEED_BAND,

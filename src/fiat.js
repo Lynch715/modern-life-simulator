@@ -109,6 +109,8 @@ function setTime(S, date, days, rng) {
   const next = date !== undefined ? validDate(date) : E.addDays(old, finite(days));
   validDate(next);
   const delta = E.daysBetween(old, next);
+  // 沙盒跨日保留玩家指定的收支，不把已跳过的开局账单带到以后。
+  if (delta) delete S.flags.openingBills;
   E.restoreFiatBank(S);
   const events = E.advanceBankCalendar(S, next, delta);
   if (delta <= 0) {

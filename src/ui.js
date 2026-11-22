@@ -600,7 +600,7 @@ const RULE_ORDER = `【规矩打架时的先后（从先到后）】
 5. 玩家括号里的写法要求。
 6. 文风、对白多少、篇幅。
 言出法随专用：普通模式的金钱上限、资历、出身、职业和关系门槛不适用。玩家明确指定的成果可以直接兑现，并通过返回字段落账；其他条目中的“只能走引擎”“不许自行升降”“只能申报”不能拿来否决这些成果。已结算的收支不能重复记账，日期仍按引擎，玩家没有授权的决定仍然不能代作。`;
-const WORLD_FIXED = `【世界观】当代中国都市，一切公司、平台、店铺、小区都是虚构的名字。主角从刚出校门那年开始，一年年往下过，眼下多大看【主角眼下】。
+const WORLD_FIXED = `【世界观】当代中国都市，一切公司、平台、店铺、小区都是虚构的名字。主角从开局设定的年龄、职业和家庭状况开始，一年年往下过，眼下多大看【主角眼下】。
 这是一个普通人怎么把自己想干的事一点点干起来，以及为此付出什么。日子好走还是难走，照【本局口径】；怎么写，照【文风】。
 
 【铁律】
@@ -724,8 +724,7 @@ ${E.fdm(S).fiat ? `【言出法随·返回字段的放宽】
 // 系统提示里已经有世界观和规矩了；这里只给聊天类请求一句短的
 function worldRules(chat) {
   if (!chat) return '';
-  const yrs = S.date.y - (S.startDate || S.date).y;
-  return `【世界观】当代中国都市，公司、平台、店铺、小区都是虚构的名字。主角${S.player.name}${S.player.age}岁，${yrs ? `出来闯了${yrs}年` : '刚从学校出来'}，出身${S.origin}，眼下在${S.city}过日子。`;
+  return `【世界观】当代中国都市，公司、平台、店铺、小区都是虚构的名字。主角${S.player.name}${S.player.age}岁，出身${S.origin}，眼下在${S.city}过日子。`;
 }
 
 const SCHEMA = `{"narrative":"这一段的叙事","summary":"一句话概括（25字内）",
@@ -1054,32 +1053,43 @@ ${E.fdm(S).fiat && !planBlock() ? `- 这一局是心想事成：玩家写的「$
 ${finalCheck()}`;
 }
 
-function bootPrompt(o) {
+function bootPrompt(career, configured) {
+  const p = S.player, origin = E.ORIGINS[S.origin], spouse = E.partnerOf(S);
+  const spouseNpc = spouse && S.npcs.find(n => n.name === spouse.name);
+  const kids = S.family.kids;
+  const chief = career.track ? `已在「${S.job.employer}」任职，现为${career.label}（职级${E.jobTitle(S)}）。` : '';
+  const { rent, loan, living, kid, remit } = E.householdCosts(S);
+  const fixed = E.bankOf(S).fixed.reduce((sum, x) => sum + x.amount, 0), fund = E.fundValue(S);
+  const housing = openingHomeLabel(S);
   return `${worldRules()}
 
-现在开局。主角：${o.name}，${o.gender}，${S.player.age}岁，刚从学校出来，落在${o.city}。
-背景：${E.bgLine(S.player)}。开场和以后的剧情都要对得上这个背景（学历、学校、专业决定他找到什么样的第一份活，性子决定他怎么说话办事）。
-出身：${o.origin}——${E.ORIGINS[o.origin].desc}
+现在开局。主角：${p.name}，${p.gender}，${p.age}岁，在${S.city}${career.track ? chief : configured ? '开始过自己的日子。' : '刚从学校出来。'}
+背景：${E.bgLine(p)}。${career.track ? '学历、专业和家庭出身作为往事带一笔，当前职级已任命，已经有相应的上下级和职责。' : '工作岗位要和学历、学校、专业对得上。'}
+家庭出身：${S.origin}——${origin.desc}
 主角单位的位置表：${E.RANKS[E.jobLadder(S)].map((r, i) => r + '(' + i + ')').join('<')}，主角眼下是${E.jobTitle(S)}（第${E.num(S.job.lv)}级）。同事、领导写进 npcs 时，按这张表填级别；他的直属领导级别要比他高。
-开场要从出身写起：${E.ORIGINS[o.origin].story}${S.npcs.length ? `\n名册里已经有：${S.npcs.map(n => `${n.name}（${n.tie}，${n.job}，${(n.facts || [])[0] || n.note}，人物口吻：${E.talkOf(n)}）`).join('；')}。开场里让这个人出场或被提到，名字、身份照这个写，不要再写进 npcs。` : ''}${E.ORIGINS[o.origin].nokin ? '\n他没有家里人：npcs 里不许出现父母、兄弟姐妹、亲戚。' : ''}
-城市：${E.CITIES[o.city].desc}
-他想干成的事：${o.ideal}（赛道：${o.track}）${(E.TRACKS[o.track] || {}).rule ? `\n这条路的规矩：${E.TRACKS[o.track].rule}` : ''}
-手头：存款${S.player.money}元，房租${S.ledger.rent}，一个月生活费${S.ledger.living}${S.ledger.remit ? `，每月还要往家寄${S.ledger.remit}` : ''}，找到的第一份活月薪${S.ledger.salary}。
+${configured ? `开场从一件眼下的事切入。${career.scene ? `可以写：${career.scene}。` : ''}${spouse ? '让爱人或孩子的实际安排进入场面和选项。' : ''}出身只用于交代来路。` : `开场要从出身写起：${origin.story}`}
+${S.npcs.length ? `名册里已经有：${S.npcs.map(n => `${n.name}（${n.tie}，${n.job}，${(n.facts || [])[0] || n.note}，人物口吻：${E.talkOf(n)}）`).join('；')}。照此写名字和身份，别重复写进 npcs。` : ''}
+${origin.nokin ? '主角没有可联系的原生家庭亲属；照下方的婚育状况写现在的家。' : ''}
+城市：${E.CITIES[S.city].desc}
+他想干成的事：${p.ideal}（赛道：${p.track}）${career.track === '从政' ? '\n主角已经考录在职，后续升迁照职级、考核和机会写。' : E.TRACKS[p.track].rule ? `\n这条路的规矩：${E.TRACKS[p.track].rule}` : ''}
+婚育：${spouse ? `已婚，爱人${spouse.name}（${spouseNpc?.job || '在职'}），${kids.length ? kids.map(k => `${k.name}（${k.gender}，${k.age}岁，${E.kidStage(k)}）`).join('、') : '无子女'}` : '未婚、无子女'}。婚育按已定事实写；孩子已在家庭档案里。
+住处：${housing}${S.home.kind === '买' ? `，房价${S.home.price}元，剩余房贷本金${S.home.loan.left}元` : `，月租${rent}元`}。
+手头：活期${p.money}元${fixed ? `，定期${fixed}元` : ''}${fund ? `，股票基金${fund}元` : ''}${E.hasItem(S, 'car') ? '，有一辆自有车' : ''}。月薪${S.ledger.salary}元，生活费${living}元${loan ? `，房贷月供${loan}元` : ''}${kid ? `，育儿费${kid}元` : ''}${remit ? `，每月还要往家寄${remit}元` : ''}。各项金额已由引擎确定。
 
-请铸造开局，写 350-500 字的开场：${cfg.person === 'ta' ? '他' : '你'}住进了什么地方、第一份活是干什么的、7月1日这天在干什么。不要交代背景板，从一个具体的场面切进去。
-开场里至少要有两处人说话（房东、同事、家里人、室友都行），用引号写原话。
+请铸造开局，写 350-500 字的开场：${cfg.person === 'ta' ? '他' : '你'}住在哪里、${career.track ? '在现职上遇到什么事' : '第一份工作是什么'}、7月1日这天在干什么。从一个具体的场面切进去。
+开场里至少要有两处人说话，用引号写原话，人物要符合住房、职业和婚育设定。
 
 另外给出：
-- employer：他上班那家单位的名字（8字内，虚构，比如"明河设计""云榆文化"）
-- title：他在那儿干的岗位（6字内，比如"剪辑助理""跟单""服务员"，别写成"实习"这种级别）
-- place：他现在住的地方（比如"城西老小区的合租次卧"）
-- npcs：3个他身边现在就有的人（室友/同事/家里人/老同学都行），要有名字、年龄、干什么的、跟他什么关系、在意什么。为每个人填不同的 talk，并让已经在场的人在对白里体现出来。
-- peers：5个跟他同期毕业的人（名字 + 一句话现在在干嘛），这些人以后会自己往前走
-- troubles：开局就压着他的3件具体麻烦（要具体到数和日子，比如"押一付三还差2000"）
+- employer：${career.track ? `填写已确定的单位「${S.job.employer}」，正文沿用这个名称` : '他上班那家单位的虚构名称，8字内，例如「明川实业」或「云榆文化」'}
+- title：${career.track ? `填「${E.jobTitle(S)}」，与叙事中的职级保持一致` : '他在那儿干的岗位（6字内，比如"剪辑助理""跟单""服务员"）'}
+- place：符合「${housing}」设定的虚构住址
+- npcs：3个还不在名册和家庭档案里的人，要有名字、年龄、职业、关系、在意什么和各自的 talk。
+- peers：5个${career.track ? '同龄同事或毕业多年的同学' : '跟他同期毕业的人'}（名字 + 一句话现在在干嘛），这些人以后会自己往前走
+- troubles：开局就压着他的3件具体麻烦，符合当前工作、住处和家庭状况
 - messages：2条他手机上现在就有的消息
 - options：四条他今天可以做的事
 - ladder：把他那句理想拆成三段、每段3个里程碑的阶梯。要求：
-  · 第一段是三个月到一年内够得着的小事（写完一个东西、拿到第一笔钱、有人认你），越具体越好；第三段是他理想真正兑现的样子。
+  · 第一段给三个月到一年内够得着的具体目标，按当前的身份和已有资产出发；第三段是理想真正兑现的样子。
   · 每个里程碑给一个引擎能算的硬指标 metric，只能从这几个里选：money（存款，给元数）、专业、表达、谋划（属性值 0-100）、信誉（行业口碑 0-100）、投入（在这件事上攒的功夫，第一段给 40-120，第二段 300-800，第三段 1500-4000）
   · need 给数字，第一段要低，按他眼下真实的底子定：属性大约${Math.round(E.ATTRS.reduce((a, k) => a + S.player.attrs[k], 0) / 5)}上下，存款${S.player.money}元
   · 不要"认识多少个人""攒多少人脉"这种台阶，每一步都得是一件具体的事
@@ -1641,7 +1651,10 @@ async function promiseBreak() {
 }
 
 /* ================= 开局 ================= */
+let openingSeed, openingPay;
 function renderStart() {
+  openingSeed = Date.now();
+  openingPay = Math.random();
   const o = $('startBox');
   o.innerHTML = `
   ${artImg('cover_arrival', 'cover', '', true)}
@@ -1655,34 +1668,146 @@ function renderStart() {
   <div class="frow"><label>性格</label><div class="segs wrap" id="sPersona">${seg(Object.keys(E.PERSONAS), '稳重')}</div></div>
   <div class="frow"><label>长相</label><div class="segs" id="sLooks">${seg(Object.keys(E.LOOKS), '周正')}</div></div>
   <div class="hint" id="bgHint"></div>
-  <div class="frow"><label>出身</label><select id="sOrigin">${Object.keys(E.ORIGINS).map(k => `<option value="${k}"${k === '普通家庭' ? ' selected' : ''}>${k}</option>`).join('')}</select></div>
+  <div class="frow"><label for="sOrigin">家庭出身</label><select id="sOrigin">${Object.keys(E.ORIGINS).map(k => `<option value="${k}"${k === '普通家庭' ? ' selected' : ''}>${k}</option>`).join('')}</select></div>
   <div class="hint" id="oHint">${E.ORIGINS['普通家庭'].desc}</div>
   <div class="frow"><label>城市</label><div class="segs" id="sCity">${seg(Object.keys(E.CITIES), '新一线')}</div></div>
   <div class="hint" id="cHint">${E.CITIES['新一线'].desc}</div>
-  <div class="frow"><label>赛道</label><div class="segs wrap" id="sTrack">${seg(Object.keys(E.TRACKS), '创作', TRACK_ICON)}</div></div>
+  <div class="frow"><label for="sCareer">职业起点</label><select id="sCareer">
+    <option value="graduate">初入社会</option>
+    ${[['职场', '企业管理层'], ['从政', '公务员']].map(([track, label]) => `<optgroup label="${label}">${Object.entries(E.START_CAREERS).filter(([, c]) => c.track === track).map(([id, c]) => `<option value="${id}">${c.label}</option>`).join('')}</optgroup>`).join('')}
+  </select></div>
+  <div class="frow" id="sTrackRow"><label>赛道</label><div class="segs wrap" id="sTrack">${seg(Object.keys(E.TRACKS), '创作', TRACK_ICON)}</div></div>
+  <div class="hint" id="sCareerHint" hidden></div>
   <div class="frow col"><label>你想干成的事</label><input id="sIdeal" maxlength="30" placeholder="${E.TRACKS['创作'].ph}"/></div>
+  <div class="frow"><label for="sFamily">婚育状况</label><select id="sFamily">${E.START_FAMILIES.map(f => `<option>${f}</option>`).join('')}</select></div>
+  <div id="sFamilyFields" hidden>
+    <div class="frow"><label for="sSpouse">配偶姓名</label><input id="sSpouse" maxlength="12" placeholder="自动生成"/></div>
+    <div class="frow"><label for="sSpouseJob">配偶职业</label><input id="sSpouseJob" maxlength="20" placeholder="自动生成"/></div>
+    ${[0, 1].map(i => `<div class="opening-kid" id="sKid${i}" hidden>
+      <div class="frow"><label for="sKidName${i}">${i ? '第二个' : '第一个'}孩子</label><input id="sKidName${i}" maxlength="12" placeholder="姓名自动生成"/></div>
+      <div class="opening-kid-details">
+        <label for="sKidGender${i}">性别</label><select id="sKidGender${i}"><option value="">随机</option><option>男</option><option>女</option></select>
+        <label for="sKidAge${i}">年龄</label><input id="sKidAge${i}" type="number" inputmode="numeric" value="${i ? 2 : 6}" min="0" max="17" step="1"/>
+      </div>
+    </div>`).join('')}
+  </div>
+  <details class="opening-options" id="sAssetOptions">
+    <summary>住房和资产</summary>
+    <div class="frow"><label for="sHousing">住房</label><select id="sHousing"><option value="auto">按身份推荐</option><option value="rent">租房</option><option value="mortgage">按揭自住</option><option value="owned">无贷自住</option></select></div>
+    <div class="frow" id="sRentRow" hidden><label for="sRentTier">租房户型</label><select id="sRentTier"><option value="">按家庭推荐</option>${Object.keys(E.HOUSING).map(t => `<option>${t}</option>`).join('')}</select></div>
+    <div class="hint" id="sHouseHint" hidden>住房沿用家里分的房。</div>
+    <div class="frow"><label for="sCar">车辆</label><select id="sCar"><option value="auto">按身份推荐</option><option value="no">不购车</option><option value="yes">自有车 · ${cashText(E.itemOf('car').price)} 元</option></select></div>
+    <div class="hint" id="sCarHint" hidden>车辆沿用家里给的车。</div>
+    <div class="frow"><label for="sAllocation">存款分配</label><select id="sAllocation"><option value="auto">按身份推荐</option><option value="cash">全部活期</option><option value="custom">自定金额</option></select></div>
+    <div id="sAllocationFields" hidden>
+      <div class="frow"><label for="sFixed">定期（元）</label><input id="sFixed" type="number" inputmode="numeric" min="0" step="1" placeholder="0"/></div>
+      <div class="frow"><label for="sFund">基金（元）</label><input id="sFund" type="number" inputmode="numeric" min="0" step="1" placeholder="0"/></div>
+      <div class="hint" id="sAllocationHint"></div>
+    </div>
+  </details>
   <div class="frow"><label>口径</label><div class="segs" id="sFree">${seg(Object.keys(E.FREEDOM), '都市传奇')}</div></div>
   <div class="hint" id="fHint">${esc(FREE_NOTE['都市传奇'])}</div>
   <div class="frow"><label>文风</label><div class="segs wrap" id="sStyle">${seg(Object.keys(STYLES), '白描')}</div></div>
   <div class="hint" id="stHint">${esc(STYLES['白描'].note)}</div>
+  <div id="sPreview" class="card opening-preview"></div>
+  <div id="sOpeningError" class="hint bad" role="alert" hidden></div>
   <div class="btns"><button class="ghost" onclick="openSettings()">接口设置</button><button class="primary" id="startGo">开始</button></div>`;
-  $('sOrigin').onchange = () => $('oHint').textContent = E.ORIGINS[$('sOrigin').value].desc;
-  bindSeg('sCity', v => $('cHint').textContent = E.CITIES[v].desc);
-  bindSeg('sTrack', v => $('sIdeal').placeholder = E.TRACKS[v].ph);
-  bindSeg('sGender', v => renderFacePick(v));
+  $('sOrigin').onchange = () => { $('oHint').textContent = E.ORIGINS[$('sOrigin').value].desc; refreshOpening(); };
+  bindSeg('sCity', v => { $('cHint').textContent = E.CITIES[v].desc; refreshOpening(); });
+  bindSeg('sTrack', refreshOpening);
+  bindSeg('sGender', v => { renderFacePick(v); refreshOpening(); });
   renderFacePick('男');
   const bgUpd = () => {
     const o = { edu: segVal('sEdu'), school: segVal('sSchool'), major: segVal('sMajor'), persona: segVal('sPersona') };
     const f = E.bgEffect(o);
     const d = Math.round((f.pay - 1) * 100);
     const add = Object.entries(f.add).filter(([, v]) => v).map(([k, v]) => `${k}${v > 0 ? '+' : ''}${v}`).join(' ');
-    $('bgHint').textContent = `${f.age}岁出校门｜起薪${d ? (d > 0 ? '高' : '低') + Math.abs(d) + '%' : '照常'}${add ? '｜' + add : ''}。${E.PERSONAS[o.persona].desc}。`;
+    $('bgHint').textContent = `${f.age}岁毕业｜起薪${d ? (d > 0 ? '高' : '低') + Math.abs(d) + '%' : '照常'}${add ? '｜' + add : ''}。${E.PERSONAS[o.persona].desc}。`;
+    refreshOpening();
   };
   ['sEdu', 'sSchool', 'sMajor', 'sPersona', 'sLooks'].forEach(id => bindSeg(id, bgUpd));
   bgUpd();
-  bindSeg('sFree', v => $('fHint').textContent = FREE_NOTE[v] || '');
+  bindSeg('sFree', v => { $('fHint').textContent = FREE_NOTE[v] || ''; refreshOpening(); });
   bindSeg('sStyle', v => $('stHint').textContent = STYLES[v].note);
+  o.querySelectorAll('select:not(#sOrigin)').forEach(el => el.onchange = refreshOpening);
+  o.querySelectorAll('input:not(#sIdeal)').forEach(el => el.oninput = refreshOpening);
   $('startGo').onclick = startNew;
+}
+
+function openingForm() {
+  return {
+    name: $('sName').value.trim() || '林一', gender: segVal('sGender'), origin: $('sOrigin').value, city: segVal('sCity'),
+    edu: segVal('sEdu'), school: segVal('sSchool'), major: segVal('sMajor'), persona: segVal('sPersona'), looks: segVal('sLooks'),
+    track: segVal('sTrack'), ideal: $('sIdeal').value.trim(), career: $('sCareer').value, family: $('sFamily').value,
+    spouseName: $('sSpouse').value, spouseJob: $('sSpouseJob').value,
+    kids: [0, 1].map(i => ({ name: $(`sKidName${i}`).value, gender: $(`sKidGender${i}`).value, age: $(`sKidAge${i}`).value })),
+    housing: $('sHousing').value, rentTier: $('sRentTier').value, car: $('sCar').value, allocation: $('sAllocation').value,
+    fixed: $('sFixed').value, fund: $('sFund').value, freedom: segVal('sFree'), face: pickedFace,
+    startYear: new Date(openingSeed).getFullYear(), rngSeed: openingSeed, payRoll: openingPay
+  };
+}
+
+function openingHomeLabel(state) {
+  const H = state.home;
+  return H.kind === '买' ? (H.since === '家里分的' ? '家里分的自住房' : H.loan.left ? '按揭自住两居' : '无贷自住两居') : E.homeTier(state);
+}
+
+function refreshOpening() {
+  const form = openingForm();
+  const { state, career, housing, errors, freeCash } = E.prepareOpening(form);
+  const spouse = E.partnerOf(state);
+  $('sTrackRow').hidden = !!career.track;
+  $('sCareerHint').hidden = !career.track;
+  $('sCareerHint').textContent = career.track ? `赛道「${career.track}」｜按${career.label}的职级、工资和资历开始` : '';
+  $('sIdeal').placeholder = career.ideal || E.TRACKS[state.player.track].ph;
+  $('sFamilyFields').hidden = !spouse;
+  for (let i = 0; i < 2; i++) $('sKid' + i).hidden = i >= state.family.kids.length;
+  if (spouse) {
+    const person = state.npcs.find(n => n.name === spouse.name);
+    $('sSpouse').placeholder = spouse.name;
+    $('sSpouseJob').placeholder = person?.job || '自动生成';
+    state.family.kids.forEach((k, i) => $(`sKidName${i}`).placeholder = k.name);
+  }
+  $('sHousing').disabled = housing.mode === 'inherited';
+  $('sHouseHint').hidden = housing.mode !== 'inherited';
+  $('sRentRow').hidden = housing.mode !== 'rent';
+  const inheritedCar = (E.ORIGINS[form.origin].items || []).includes('car');
+  $('sCar').disabled = inheritedCar;
+  $('sCarHint').hidden = !inheritedCar;
+  $('sAllocationFields').hidden = form.allocation !== 'custom';
+  $('sAllocationHint').textContent = `定期和基金合计可用 ${cashText(freeCash)} 元。`;
+  $('sOpeningError').hidden = errors.length === 0;
+  $('sOpeningError').textContent = errors.join(' ');
+  $('startGo').disabled = errors.length > 0;
+  $('sPreview').hidden = errors.length > 0;
+  if (!errors.length) $('sPreview').innerHTML = openingPreview(state, career, form.family);
+}
+
+function openingPreview(state, career, family) {
+  const L = state.ledger, B = E.bankOf(state), p = state.player;
+  const fixed = B.fixed.reduce((sum, x) => sum + x.amount, 0), fund = E.fundValue(state);
+  const car = state.bag.find(i => i.id === 'car');
+  const house = E.num(state.home.price), left = E.num(state.home.loan?.left);
+  const { rent, loan, living, kid, remit, total } = E.householdCosts(state);
+  const net = L.salary + L.subsidy - total;
+  const spouse = E.partnerOf(state);
+  const familyLine = spouse ? [`爱人${spouse.name}`, ...state.family.kids.map(k => `${k.name}（${k.gender}，${k.age}岁）`)].join(' · ') : family;
+  const row = (label, amount, className = '') => `<div><b>${label}</b><span class="${className}">${cashText(amount)} 元</span></div>`;
+  return `<h3>开局预览</h3>
+    <div class="opening-life">${p.age} 岁 · ${esc(career.label)} · ${esc(openingHomeLabel(state))}</div>
+    <div class="tip">${esc(familyLine)}</div>
+    <div class="opening-columns">
+      <div><h4>期初资产</h4><div class="lines">
+        ${row('活期存款', p.money)}${fixed ? row('一年期定期', fixed) : ''}${fund ? row('股票基金', fund) : ''}
+        ${house ? row('自住房', house) : ''}${car ? row('自有车', car.price) : ''}${left ? row('剩余房贷', left, 'bad') : ''}
+        ${row('期初净资产', p.money + fixed + fund + house + (car?.price || 0) - left, 'good')}
+      </div></div>
+      <div><h4>每月收支</h4><div class="lines">
+        ${row('月薪', L.salary)}${L.subsidy ? row('家里补贴', L.subsidy) : ''}
+        ${rent ? row('房租', rent) : ''}${loan ? row('房贷月供', loan) : ''}${row('生活费', living)}${kid ? row('育儿费', kid) : ''}${remit ? row('寄给家里', remit) : ''}
+        ${row('预计结余', net, net < 0 ? 'bad' : 'good')}
+      </div></div>
+    </div>${E.fdm(state).fiat ? '<div class="tip">心想事成模式的日常收支由你的指令决定。银行产品按日历结算。</div>' : ''}`;
 }
 let pickedFace = '';
 function renderFacePick(gender) {
@@ -1707,43 +1832,48 @@ function bindSeg(id, cb) {
 const segVal = id => { const b = $(id).querySelector('.seg.on'); return b ? b.dataset.v : null; };
 
 async function startNew() {
+  if (busy) return;
+  const { state, career, configured, errors } = E.prepareOpening(openingForm());
+  if (errors.length) { refreshOpening(); return; }
   if (!cfg.key) { toast('先填接口密钥'); openSettings(); return; }
-  const track = segVal('sTrack');
-  const o = {
-    name: $('sName').value.trim() || '林一',
-    gender: segVal('sGender'), origin: $('sOrigin').value, city: segVal('sCity'),
-    edu: segVal('sEdu'), school: segVal('sSchool'), major: segVal('sMajor'), persona: segVal('sPersona'), looks: segVal('sLooks'),
-    track, ideal: $('sIdeal').value.trim() || E.TRACKS[track].ph,
-    freedom: segVal('sFree'), face: pickedFace,
-    startYear: new Date().getFullYear(), rngSeed: Date.now(), payRoll: Math.random()
-  };
-  S = E.newState(o);
+  S = state;
   S.style = segVal('sStyle') || '白描';
+  setBusy(true, '正在铸造开局……');
   try { await bookClear(S.runId); } catch (_) { }
   mask('startMask', false);
   $('story').innerHTML = '';
   rebuildTop();
-  setBusy(true, '正在铸造开局……');
   beginChapter('开始', `${S.player.age}岁 · ${S.city}`, '', null);
   try {
-    const d = await llmJSON(bootPrompt(o), raw => {
+    const d = await llmJSON(bootPrompt(career, configured), raw => {
       const t = extractPartialField(raw, 'narrative');
       if (t) updateChapterNarrative(t);
     });
-    updateChapterNarrative(d.narrative);
-    if (d.employer) {
-      S.job.employer = String(d.employer).slice(0, 10);
+    if (typeof d?.narrative !== 'string' || !d.narrative.trim()) throw new Error('这次开场没有收到正文，请重试');
+    const story = E.sanitizeTurn({ narrative: d.narrative, options: d.options }, S);
+    updateChapterNarrative(story.narrative);
+    if (!career.track && typeof d.employer === 'string' && d.employer.trim()) {
+      S.job.employer = d.employer.trim().slice(0, 10);
       S.job.post = String(d.title || '实习').slice(0, 8);
-      S.job.title = E.jobTitle(S, 0);
+      S.job.title = E.jobTitle(S);
     }
-    S.player.job = d.employer ? `${S.job.employer}的${S.job.post}` : (d.job || S.player.job);
-    S.place = d.place || '';
+    S.player.job = S.job.employer ? E.jobLabel(S) : (d.job || S.player.job);
+    S.place = d.place || (configured ? openingHomeLabel(S) : '');
     S.home = Object.assign(S.home || { kind: '租', tier: '合租次卧' }, { since: S.home && S.home.kind === '买' ? S.home.since : E.shortDate(S.date), place: S.place });
     S.ideal.stages = E.normLadder(d.ladder);
-    S.peers = (d.peers || []).slice(0, 6).map(p => ({ name: String(p.name || '').slice(0, 8), note: String(p.note || '').slice(0, 30), track: [], gender: E.guessGender(p.gender, '', p.note, p.name) }));
-    E.applyTurn(S, { newNpcs: d.npcs, npcMax: 4, messages: d.messages, scene: d.scene, summary: d.summary, narrative: d.narrative });
+    const nameKey = name => typeof name === 'string' ? name.replace(/[（(][^）)]*[）)]/g, '').replace(/\s+/g, '') : '';
+    const household = new Set(S.family.kids.map(k => nameKey(k.name)));
+    if (S.family.partner) household.add(nameKey(S.family.partner.name));
+    const recruit = list => (Array.isArray(list) ? list : []).filter(person => {
+      const name = nameKey(person?.name);
+      return name && !household.has(name);
+    });
+    S.peers = recruit(d.peers).slice(0, 6).map(p => ({ name: p.name.trim().slice(0, 8), note: String(p.note || '').slice(0, 30), track: [], gender: E.guessGender(p.gender, '', p.note, p.name) }));
+    const newNpcs = recruit(d.npcs).filter(n => !/^(?:妻子|丈夫|配偶|爱人|太太|老婆|老公|儿子|女儿|孩子|子女)$/.test(String(n.tie || '').trim()));
+    const messages = Array.isArray(d.messages) ? d.messages.map(m => ({ from: m?.from, text: m?.text })) : [];
+    E.applyTurn(S, { newNpcs, npcMax: 4, messages, scene: d.scene, summary: d.summary, narrative: story.narrative });
     S.booted = true;
-    S.lastOptions = d.options && d.options.length ? d.options : ['出门转转', '给家里打个电话', '把手头的活干完', '想想理想那件事'];
+    S.lastOptions = story.options.length ? story.options : ['出门转转', '给家里打个电话', '把手头的活干完', '想想理想那件事'];
     await finishChapter();
     rebuildTop();
     renderOptions(S.lastOptions);
@@ -1752,6 +1882,8 @@ async function startNew() {
   } catch (e) {
     updateChapterNarrative('（开局没铸成：' + (e.message || e) + '）');
     toast(e.message || '出错了');
+    S = null;
+    closePanel();
     mask('startMask', true);
   }
   setBusy(false);
@@ -1864,7 +1996,7 @@ function renderPanel() {
       <div><b>行业口碑</b><span>${p.信誉}</span></div>
       <div><b>做人</b><span>${p.人品}</span></div>
       <div><b>干了多久</b><span>${workedText(p.资历天 || 0)}</span></div>
-      <div><b>出身</b><span>${esc(S.origin)}</span></div>
+      <div><b>家庭出身</b><span>${esc(S.origin)}</span></div>
       <div><b>位置</b><span>${(() => { const P = E.posOf(S); return esc((P.job.out ? '待业' : P.job.title) + (P.field ? '｜' + P.field.title : '')); })()}</span></div>
       <div><b>在别人眼里</b><span>${E.BANDS[E.standing(S)]}</span></div>
     </div></div>
@@ -1874,7 +2006,7 @@ function renderPanel() {
          <div class="btns"><button class="primary" onclick="openBoard()">看招聘</button>${S.interview ? `<button class="ghost" onclick="askJob()">去面试</button>` : ''}</div>`
       : `<div class="lines">
           <div><b>单位</b><span>${esc(S.job.employer || S.player.job || '—')}</span></div>
-          <div><b>岗位</b><span>${esc(S.job.post || '没名目')}</span></div>
+          ${S.job.post ? `<div><b>岗位</b><span>${esc(S.job.post)}</span></div>` : ''}
           <div><b>职级</b><span>${esc(E.jobTitle(S))}</span></div>
           <div><b>月薪</b><span>${L.salary}${S.job.vary ? '（底薪，提成另算）' : ''}</span></div>
           <div><b>累不累</b><span>${E.STRAIN[E.num(S.job.strain === undefined ? 1 : S.job.strain)]}</span></div>
@@ -2965,7 +3097,7 @@ function renderHome() {
     const left = H.loan && !H.loan.done ? H.loan.left : 0;
     out.push(`<div class="big">自己的房子</div>
       <div class="lines" style="margin-top:8px">
-        <div><b>买下来</b><span>${esc(H.since)}｜${H.price}元</span></div>
+        <div><b>房产</b><span>${esc(H.since)}｜${H.price}元</span></div>
         ${left ? `<div><b>还欠银行</b><span class="bad">${left}</span></div><div><b>月供</b><span>${H.loan.monthly}｜已还${H.loan.paid}期｜剩${Math.max(0, H.loan.months - H.loan.paid)}期${H.loan.plan === 'legacy42' ? '（旧贷按原余额续还）' : ''}</span></div>` : '<div><b>贷款</b><span class="good">还清了</span></div>'}
         <div><b>净值</b><span class="good">${E.homeWorth(S)}</span></div>
       </div>`);
@@ -3020,7 +3152,7 @@ function renderHome() {
   if (kids.length) {
     out.push(kids.map(k => k.unborn
       ? `<div class="li"><b>还在路上</b><div class="tip">还有 ${Math.max(0, k.dueDay - S.stats.days)} 天</div></div>`
-      : `<div class="li"><b>${esc(k.name)}</b><span class="rel">${k.age}岁</span><div class="tip">${E.kidStage(k)}｜${esc(k.born)}生的</div></div>`).join(''));
+      : `<div class="li"><b>${esc(k.name)}</b><span class="rel">${k.gender ? esc(k.gender) + ' · ' : ''}${k.age}岁</span><div class="tip">${E.kidStage(k)}｜${esc(k.born)}生的</div></div>`).join(''));
     out.push(`<div class="tip">每月养孩子 ${E.kidCost(S)} 元，上了学还要往上走。</div>`);
   } else out.push(`<div class="tip">还没有。</div>`);
   if (P && P.stage === '结婚' && !kids.some(k => k.unborn)) out.push(`<div class="btns"><button class="ghost" onclick="doWantKid()">要个孩子</button></div>`);
