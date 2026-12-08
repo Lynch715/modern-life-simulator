@@ -395,6 +395,13 @@ img.face{object-fit:cover;background:var(--bg2);border:1px solid var(--line)}
 .facepick{display:flex;gap:8px;flex-wrap:wrap;flex:1}
 .facepick img{cursor:pointer;opacity:.55;border:2px solid transparent}
 .facepick img.on{opacity:1;border-color:var(--gold)}
+.npc-face-edit{margin-top:7px}
+.npc-face-edit .ghost{width:auto}
+.npc-face-grid{display:grid;grid-template-columns:repeat(6,minmax(0,54px));gap:6px}
+.npc-face-option{display:block;width:100%;min-width:0;aspect-ratio:1;padding:2px;border:2px solid var(--line);border-radius:11px}
+.npc-face-option img{display:block;width:100%;height:100%;object-fit:cover;border:0;border-radius:7px;opacity:1}
+.npc-face-option[aria-pressed="true"],.npc-face-option:focus-visible{border-color:var(--gold)}
+@media (max-width:360px){.npc-face-grid{grid-template-columns:repeat(3,minmax(0,54px))}}
 .capnote{color:var(--dim);font-size:.86em;margin-top:6px}
 /* 矮屏：选项区压紧，给剧情多留地方 */
 #acts .act-btn.full{grid-column:1/-1}
@@ -5632,15 +5639,17 @@ function endingArt(sc, reason) {
 }
 
 /* ---- 头像 ----
-   12 个身份族 × 三龄。脸在第一次需要显示时分配并入存档，之后不变；性别不明的人继续姓氏字块。 */
+   12 个身份族 × 三龄。默认头像首次显示时分配，NPC 可以另存手动选择。 */
 const AVATAR_DIR = 'assets/art/avatars/';
 const AVATAR_READY = ["avatar_f01_mid", "avatar_f01_old", "avatar_f01_young", "avatar_f02_mid", "avatar_f02_old", "avatar_f02_young", "avatar_f03_mid", "avatar_f03_old", "avatar_f03_young", "avatar_f04_mid", "avatar_f04_old", "avatar_f04_young", "avatar_f05_mid", "avatar_f05_old", "avatar_f05_young", "avatar_f06_mid", "avatar_f06_old", "avatar_f06_young", "avatar_m01_mid", "avatar_m01_old", "avatar_m01_young", "avatar_m02_mid", "avatar_m02_old", "avatar_m02_young", "avatar_m03_mid", "avatar_m03_old", "avatar_m03_young", "avatar_m04_mid", "avatar_m04_old", "avatar_m04_young", "avatar_m05_mid", "avatar_m05_old", "avatar_m05_young", "avatar_m06_mid", "avatar_m06_old", "avatar_m06_young"];   // 构建时填成实际存在的文件
 const FACE_POOL = { '男': ['m01', 'm02', 'm03', 'm04', 'm05', 'm06'], '女': ['f01', 'f02', 'f03', 'f04', 'f05', 'f06'] };
+const NPC_FACE_IDS = Object.values(FACE_POOL).flat();
 function avatarsOn() { return !!(AVATAR_READY && AVATAR_READY.length); }
 function avatarSrc(face, band) {
   const id = `avatar_${face}_${band}`;
   return AVATAR_READY && AVATAR_READY.indexOf(id) >= 0 ? AVATAR_DIR + id + '.webp' : '';
 }
+function npcFaceSrc(face, band) { return NPC_FACE_IDS.includes(face) ? avatarSrc(face, band) : ''; }
 function nameHash(name) { let h = 0; for (let i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) >>> 0; return h; }
 function ageBand(age) { return age >= 55 ? 'old' : age >= 35 ? 'mid' : 'young'; }
 // 某人在某一年的美术年龄；年龄不详按称呼推
@@ -5680,12 +5689,15 @@ function faceHtml(S, name, size, year) {
   const block = `<div class="${cls}" style="--h:${hue}">${ch.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]))}</div>`;
   if (!avatarsOn()) return block;
   const p = facePerson(S, name);
-  if (!p || !p.gender) return block;
-  const had = p.face;
-  const face = assignFace(S, p);
-  if (!face) return block;
-  if (had !== face && typeof saveGame === 'function') saveGame();
-  const src = avatarSrc(face, ageBand(personAge(S, p, year)));
+  if (!p) return block;
+  const band = ageBand(personAge(S, p, year));
+  let src = p === S.player ? '' : npcFaceSrc(p.faceOverride, band);
+  if (!src && p.gender) {
+    const had = p.face;
+    const face = assignFace(S, p);
+    if (had !== face && typeof saveGame === 'function') saveGame();
+    src = avatarSrc(face, band);
+  }
   if (!src) return block;
   return `<img class="${cls}" src="${src}" alt="" loading="lazy" decoding="async" data-ch="${ch.replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}" data-h="${hue}" onerror="faceFail(this)"/>`;
 }
@@ -5708,7 +5720,7 @@ function actionAttrs(action, args, close) {
 function dispatchAction(event) {
   const el = event.target.closest('[data-ui-action]');
   if (!el) return;
-  const actions = { openThread, openCard, giveFromCard, openConvo, askLove, doGive, openShop, doComment, showNpc, doBuy, doDropGig, doTakeGig, workOnUnresolved, dismissUnresolved };
+  const actions = { openThread, openCard, giveFromCard, openConvo, askLove, doGive, openShop, doComment, showNpc, openNpcFacePicker, chooseNpcFace, doBuy, doDropGig, doTakeGig, workOnUnresolved, dismissUnresolved };
   const fn = Object.prototype.hasOwnProperty.call(actions, el.dataset.uiAction) && actions[el.dataset.uiAction];
   if (!fn) return;
   let args; try { args = JSON.parse(el.dataset.uiArgs); } catch (_) { return; }
@@ -8065,7 +8077,8 @@ function showNpc(name) {
   if (!n) return;
   const gap = S.stats.days - (n.lastSeen || 0);
   $('npcBox').innerHTML = `<div class="cardhead">${faceHtml(S, n.name, 'lg')}<div><h2>${esc(n.name)}</h2>
-    <div class="tip">${n.age || E.fdm(S).fiat ? E.personAge(S,n) + '岁　' : ''}${esc(n.job || '')}${callName(n) ? '　' + esc(callName(n)) : ''}</div></div></div>
+    <div class="tip">${n.age || E.fdm(S).fiat ? E.personAge(S,n) + '岁　' : ''}${esc(n.job || '')}${callName(n) ? '　' + esc(callName(n)) : ''}</div>
+    ${avatarsOn() && n.name !== S.player.name ? `<div class="npc-face-edit"><button class="ghost sm" ${actionAttrs('openNpcFacePicker', [n.name])}>更换头像</button></div>` : ''}</div></div>
     <div class="card" style="margin-top:14px"><div class="lines">
       <div><b>关系</b><span class="${n.rel < 12 ? 'bad' : ''}">${relWord(n.rel, n.tie)}</span></div>
       ${n.intimate ? `<div><b>你们之间</b><span>${esc(n.intimate.first)}起有过关系${n.intimate.times > 1 ? `，${n.intimate.times}回` : ''}</span></div>` : ''}
@@ -8080,6 +8093,34 @@ function showNpc(name) {
       ? `<div class="btns"><button class="ghost" ${actionAttrs('askLove',[n.name],true)}>把话挑明</button></div>`
       : ''}`;
   mask('npcMask', true);
+}
+function openNpcFacePicker(name) {
+  const n = S?.npcs.find(x => x.name === name);
+  if (!n || n.name === S.player.name || !avatarsOn()) return;
+  const band = ageBand(personAge(S, n));
+  const selected = npcFaceSrc(n.faceOverride, band) ? n.faceOverride : n.face;
+  const groups = Object.entries(FACE_POOL).map(([gender, faces]) => {
+    const buttons = faces.map((face, i) => {
+      const src = avatarSrc(face, band);
+      return src ? `<button class="npc-face-option" aria-label="${gender}头像 ${i + 1}" aria-pressed="${face === selected}" ${actionAttrs('chooseNpcFace', [name, face])}><img src="${src}" alt="" decoding="async"/></button>` : '';
+    }).join('');
+    return buttons ? `<h4>${gender}头像</h4><div class="facepick npc-face-grid">${buttons}</div>` : '';
+  }).join('');
+  sheet(`<h2>更换${esc(name)}的头像</h2>${groups || '<div class="tip">这个年龄段暂无可选头像。</div>'}
+    <div class="btns"><button class="ghost" ${actionAttrs('showNpc', [name])}>返回名片</button>
+    ${n.faceOverride ? `<button class="ghost" ${actionAttrs('chooseNpcFace', [name, ''])}>恢复默认</button>` : ''}</div>`);
+}
+function chooseNpcFace(name, face) {
+  const n = S?.npcs.find(x => x.name === name);
+  if (!n || n.name === S.player.name) return;
+  if (face === '') delete n.faceOverride;
+  else if (npcFaceSrc(face, ageBand(personAge(S, n)))) n.faceOverride = face;
+  else return;
+  saveGame();
+  renderPanel();
+  if (S.convo?.name === name && !S.convo.group) $('chatFace').innerHTML = faceHtml(S, name, '');
+  showNpc(name);
+  toast(face ? '头像已更换' : '已恢复默认头像');
 }
 function giveFromCard(name) {
   const B = E.bag(S);

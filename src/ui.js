@@ -8,7 +8,7 @@ function actionAttrs(action, args, close) {
 function dispatchAction(event) {
   const el = event.target.closest('[data-ui-action]');
   if (!el) return;
-  const actions = { openThread, openCard, giveFromCard, openConvo, askLove, doGive, openShop, doComment, showNpc, doBuy, doDropGig, doTakeGig, workOnUnresolved, dismissUnresolved };
+  const actions = { openThread, openCard, giveFromCard, openConvo, askLove, doGive, openShop, doComment, showNpc, openNpcFacePicker, chooseNpcFace, doBuy, doDropGig, doTakeGig, workOnUnresolved, dismissUnresolved };
   const fn = Object.prototype.hasOwnProperty.call(actions, el.dataset.uiAction) && actions[el.dataset.uiAction];
   if (!fn) return;
   let args; try { args = JSON.parse(el.dataset.uiArgs); } catch (_) { return; }
@@ -2365,7 +2365,8 @@ function showNpc(name) {
   if (!n) return;
   const gap = S.stats.days - (n.lastSeen || 0);
   $('npcBox').innerHTML = `<div class="cardhead">${faceHtml(S, n.name, 'lg')}<div><h2>${esc(n.name)}</h2>
-    <div class="tip">${n.age || E.fdm(S).fiat ? E.personAge(S,n) + '岁　' : ''}${esc(n.job || '')}${callName(n) ? '　' + esc(callName(n)) : ''}</div></div></div>
+    <div class="tip">${n.age || E.fdm(S).fiat ? E.personAge(S,n) + '岁　' : ''}${esc(n.job || '')}${callName(n) ? '　' + esc(callName(n)) : ''}</div>
+    ${avatarsOn() && n.name !== S.player.name ? `<div class="npc-face-edit"><button class="ghost sm" ${actionAttrs('openNpcFacePicker', [n.name])}>更换头像</button></div>` : ''}</div></div>
     <div class="card" style="margin-top:14px"><div class="lines">
       <div><b>关系</b><span class="${n.rel < 12 ? 'bad' : ''}">${relWord(n.rel, n.tie)}</span></div>
       ${n.intimate ? `<div><b>你们之间</b><span>${esc(n.intimate.first)}起有过关系${n.intimate.times > 1 ? `，${n.intimate.times}回` : ''}</span></div>` : ''}
@@ -2380,6 +2381,34 @@ function showNpc(name) {
       ? `<div class="btns"><button class="ghost" ${actionAttrs('askLove',[n.name],true)}>把话挑明</button></div>`
       : ''}`;
   mask('npcMask', true);
+}
+function openNpcFacePicker(name) {
+  const n = S?.npcs.find(x => x.name === name);
+  if (!n || n.name === S.player.name || !avatarsOn()) return;
+  const band = ageBand(personAge(S, n));
+  const selected = npcFaceSrc(n.faceOverride, band) ? n.faceOverride : n.face;
+  const groups = Object.entries(FACE_POOL).map(([gender, faces]) => {
+    const buttons = faces.map((face, i) => {
+      const src = avatarSrc(face, band);
+      return src ? `<button class="npc-face-option" aria-label="${gender}头像 ${i + 1}" aria-pressed="${face === selected}" ${actionAttrs('chooseNpcFace', [name, face])}><img src="${src}" alt="" decoding="async"/></button>` : '';
+    }).join('');
+    return buttons ? `<h4>${gender}头像</h4><div class="facepick npc-face-grid">${buttons}</div>` : '';
+  }).join('');
+  sheet(`<h2>更换${esc(name)}的头像</h2>${groups || '<div class="tip">这个年龄段暂无可选头像。</div>'}
+    <div class="btns"><button class="ghost" ${actionAttrs('showNpc', [name])}>返回名片</button>
+    ${n.faceOverride ? `<button class="ghost" ${actionAttrs('chooseNpcFace', [name, ''])}>恢复默认</button>` : ''}</div>`);
+}
+function chooseNpcFace(name, face) {
+  const n = S?.npcs.find(x => x.name === name);
+  if (!n || n.name === S.player.name) return;
+  if (face === '') delete n.faceOverride;
+  else if (npcFaceSrc(face, ageBand(personAge(S, n)))) n.faceOverride = face;
+  else return;
+  saveGame();
+  renderPanel();
+  if (S.convo?.name === name && !S.convo.group) $('chatFace').innerHTML = faceHtml(S, name, '');
+  showNpc(name);
+  toast(face ? '头像已更换' : '已恢复默认头像');
 }
 function giveFromCard(name) {
   const B = E.bag(S);

@@ -39,6 +39,27 @@ const turn=(s,raw,action='继续')=>E.settleFiatTurn(s,{narrative:'新的进展�
  s.npcs[0].ageY=0;s.npcs[0].age=18;ok(vm.runInContext('personAge(s,s.npcs[0],0)',ctx)===18,'旧帖公元0年头像年龄基准保留');
 }
 {
+ const s=mk('都市传奇');
+ E.addNpcs(s,[{name:'周敏',gender:'女',age:54},{name:'小周',age:30}],2);
+ const ctx=vm.createContext({ENGINE:E,console});
+ const avatars=fs.readdirSync(path.join(__dirname,'../assets/art/avatars')).filter(f=>f.endsWith('.webp')).map(f=>f.slice(0,-5));
+ const art=fs.readFileSync(path.join(__dirname,'../src/art.js'),'utf8').replace('/*==AVATAR_READY==*/null',JSON.stringify(avatars));
+ vm.runInContext(art,ctx);
+ ctx.s=s;
+ const face=(name,year)=>vm.runInContext(`faceHtml(s,${JSON.stringify(name)},'md',${year})`,ctx);
+ s.npcs[0].face='f01';s.npcs[0].faceOverride='m02';
+ ok(face('周敏',s.date.y).includes('avatar_m02_mid.webp'),'支持从两组内置头像选取，同时保留人物年龄');
+ ok(face('周敏',s.date.y+1).includes('avatar_m02_old.webp'),'手选的身份族随年龄切换');
+ ctx.s=E.migrate(clone(s));
+ ok(face('周敏',s.date.y).includes('avatar_m02_mid.webp')&&ctx.s.npcs[0].gender==='女','手选头像随存档保留，人物性别照旧');
+ delete ctx.s.npcs[0].faceOverride;
+ ok(face('周敏',s.date.y).includes('avatar_f01_mid.webp'),'恢复默认保留原分配');
+ ctx.s.npcs[1].faceOverride='f02';
+ ok(face('小周',s.date.y).includes('avatar_f02_young.webp'),'性别不明的角色也能选内置头像');
+ ctx.s.npcs[1].faceOverride='https://invalid.example/avatar.webp';
+ ok(!face('小周',s.date.y).includes('<img'),'无效的存档头像回退到姓氏字块');
+}
+{
  let s=mk();s.unresolved=['找回两元钱','筹备新事业'];const time=clone(s.date),money=s.player.money;
  s=turn(s,{progress:{focus:'找零',change:'两元已经找回',closed:['找回两元钱']},unresolved:['找回两元钱','筹备新事业']},'把两元找回');
  ok(!s.unresolved.includes('找回两元钱')&&s.unresolved.includes('筹备新事业'),'小事结案退出待办，其他目标保留');

@@ -90,15 +90,17 @@ function endingArt(sc, reason) {
 }
 
 /* ---- 头像 ----
-   12 个身份族 × 三龄。脸在第一次需要显示时分配并入存档，之后不变；性别不明的人继续姓氏字块。 */
+   12 个身份族 × 三龄。默认头像首次显示时分配，NPC 可以另存手动选择。 */
 const AVATAR_DIR = 'assets/art/avatars/';
 const AVATAR_READY = /*==AVATAR_READY==*/null;   // 构建时填成实际存在的文件
 const FACE_POOL = { '男': ['m01', 'm02', 'm03', 'm04', 'm05', 'm06'], '女': ['f01', 'f02', 'f03', 'f04', 'f05', 'f06'] };
+const NPC_FACE_IDS = Object.values(FACE_POOL).flat();
 function avatarsOn() { return !!(AVATAR_READY && AVATAR_READY.length); }
 function avatarSrc(face, band) {
   const id = `avatar_${face}_${band}`;
   return AVATAR_READY && AVATAR_READY.indexOf(id) >= 0 ? AVATAR_DIR + id + '.webp' : '';
 }
+function npcFaceSrc(face, band) { return NPC_FACE_IDS.includes(face) ? avatarSrc(face, band) : ''; }
 function nameHash(name) { let h = 0; for (let i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) >>> 0; return h; }
 function ageBand(age) { return age >= 55 ? 'old' : age >= 35 ? 'mid' : 'young'; }
 // 某人在某一年的美术年龄；年龄不详按称呼推
@@ -138,12 +140,15 @@ function faceHtml(S, name, size, year) {
   const block = `<div class="${cls}" style="--h:${hue}">${ch.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]))}</div>`;
   if (!avatarsOn()) return block;
   const p = facePerson(S, name);
-  if (!p || !p.gender) return block;
-  const had = p.face;
-  const face = assignFace(S, p);
-  if (!face) return block;
-  if (had !== face && typeof saveGame === 'function') saveGame();
-  const src = avatarSrc(face, ageBand(personAge(S, p, year)));
+  if (!p) return block;
+  const band = ageBand(personAge(S, p, year));
+  let src = p === S.player ? '' : npcFaceSrc(p.faceOverride, band);
+  if (!src && p.gender) {
+    const had = p.face;
+    const face = assignFace(S, p);
+    if (had !== face && typeof saveGame === 'function') saveGame();
+    src = avatarSrc(face, band);
+  }
   if (!src) return block;
   return `<img class="${cls}" src="${src}" alt="" loading="lazy" decoding="async" data-ch="${ch.replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}" data-h="${hue}" onerror="faceFail(this)"/>`;
 }

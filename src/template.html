@@ -395,6 +395,13 @@ img.face{object-fit:cover;background:var(--bg2);border:1px solid var(--line)}
 .facepick{display:flex;gap:8px;flex-wrap:wrap;flex:1}
 .facepick img{cursor:pointer;opacity:.55;border:2px solid transparent}
 .facepick img.on{opacity:1;border-color:var(--gold)}
+.npc-face-edit{margin-top:7px}
+.npc-face-edit .ghost{width:auto}
+.npc-face-grid{display:grid;grid-template-columns:repeat(6,minmax(0,54px));gap:6px}
+.npc-face-option{display:block;width:100%;min-width:0;aspect-ratio:1;padding:2px;border:2px solid var(--line);border-radius:11px}
+.npc-face-option img{display:block;width:100%;height:100%;object-fit:cover;border:0;border-radius:7px;opacity:1}
+.npc-face-option[aria-pressed="true"],.npc-face-option:focus-visible{border-color:var(--gold)}
+@media (max-width:360px){.npc-face-grid{grid-template-columns:repeat(3,minmax(0,54px))}}
 .capnote{color:var(--dim);font-size:.86em;margin-top:6px}
 /* 矮屏：选项区压紧，给剧情多留地方 */
 #acts .act-btn.full{grid-column:1/-1}
@@ -442,6 +449,8 @@ html,body{max-width:100%;overflow-x:hidden}
 .facetap{display:contents}
 #chatFace{cursor:pointer}
 </style>
+<!-- DadadaGame player notice -->
+<script defer src="./dadadagame-notice.js"></script>
 </head>
 <body>
 <div id="app">
